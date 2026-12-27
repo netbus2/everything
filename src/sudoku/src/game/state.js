@@ -176,6 +176,13 @@ export function clearCell(game, i) {
   });
 }
 
+/** Basic candidates for empty cell `i`: no peer holds the digit, hints excluded. */
+function candidatesAt(game, i) {
+  let mask = ALL_DIGITS;
+  for (const p of PEERS[i]) if (game.values[p]) mask &= ~maskOf(game.values[p]);
+  return mask & ~game.eliminated[i];
+}
+
 /**
  * One-touch pencil marks: rewrite every empty cell's notes with its basic
  * candidates, the digits no row, column or box peer already holds, minus what
@@ -189,11 +196,21 @@ export function fillNotes(game) {
   const targets = [];
   for (let i = 0; i < CELLS; i++) if (!game.values[i] && !isGiven(game, i)) targets.push(i);
   return commit(game, 'note', targets, () => {
-    for (const i of targets) {
-      let mask = ALL_DIGITS;
-      for (const p of PEERS[i]) if (game.values[p]) mask &= ~maskOf(game.values[p]);
-      game.notes[i] = mask & ~game.eliminated[i];
-    }
+    for (const i of targets) game.notes[i] = candidatesAt(game, i);
+  });
+}
+
+/**
+ * One-touch pencil marks for a single cell: rewrite `i`'s notes with its basic
+ * candidates, exactly as `fillNotes` would, replacing any hand-made marks
+ * there and leaving every other cell untouched. A clue or a filled cell has
+ * nowhere to put marks, so nothing happens for those.
+ * @returns {object|null} The move, or null when the cell could not or did not change.
+ */
+export function fillCellNotes(game, i) {
+  if (isGiven(game, i) || game.values[i]) return null;
+  return commit(game, 'note', [i], () => {
+    game.notes[i] = candidatesAt(game, i);
   });
 }
 
@@ -229,26 +246,6 @@ export function fillSingles(game, { autoClearNotes = true } = {}) {
       for (const i of cells) for (const p of PEERS[i]) game.notes[p] &= ~maskOf(digits[i]);
     }
     for (const i of cells) game.notes[i] = 0;
-  });
-}
-
-/**
- * Rub out the pencil marks of every cell holding more than two candidates.
- *
- * What is left is the narrow end of the board — the cells worth looking at
- * first, where a digit is one or two deductions away. Only marks go; the
- * sweep never touches a digit. One commit covers the whole sweep.
- * @param {object} game
- * @returns {object|null} The move, or null when no cell is crowded.
- */
-export function trimNotes(game) {
-  const targets = [];
-  for (let i = 0; i < CELLS; i++) {
-    if (game.values[i] || isGiven(game, i)) continue;
-    if (countBits(game.notes[i]) > 2) targets.push(i);
-  }
-  return commit(game, 'note', targets, () => {
-    for (const i of targets) game.notes[i] = 0;
   });
 }
 

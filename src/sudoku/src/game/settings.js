@@ -39,6 +39,9 @@ export const DEFAULT_SETTINGS = {
   showTimer: true,
   /** Show how many of each digit are left, on the keypad. */
   showRemaining: true,
+  /** Short sounds for entries, marks, mistakes and a solved puzzle. On by
+   *  default, with one switch for players who would rather play muted. */
+  sound: true,
 };
 
 /** Merge stored preferences over the defaults, ignoring anything unexpected. */

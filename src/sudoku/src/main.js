@@ -17,11 +17,11 @@ import {
   Moon,
   Pause,
   Pencil,
+  PencilLine,
   PencilOff,
   Plus,
   Redo2,
   RotateCcw,
-  Scissors,
   Settings,
   Sun,
   Trophy,
@@ -43,6 +43,7 @@ import {
   conflicts,
   correct,
   createGame,
+  fillCellNotes,
   fillNotes,
   fillSingles,
   isCorrect,
@@ -56,7 +57,6 @@ import {
   restart,
   setValue,
   toggleNote,
-  trimNotes,
   undo,
 } from './game/state.js';
 import { resolveTheme } from './game/settings.js';
@@ -78,6 +78,7 @@ import {
 import * as account from './net/puter.js';
 import { createBoardView } from './ui/boardView.js';
 import { createKeypad } from './ui/keypad.js';
+import { playSound } from './ui/sounds.js';
 import { inUserMenu, mountUserMenu, setUserMenuTheme } from './ui/userMenu.js';
 import { LANGUAGE_IDS, LANGUAGE_NAMES, getLocale, resolveLocale, setLocale, t } from './i18n/index.js';
 
@@ -95,11 +96,11 @@ const ICONS = {
   Moon,
   Pause,
   Pencil,
+  PencilLine,
   PencilOff,
   Plus,
   Redo2,
   RotateCcw,
-  Scissors,
   Settings,
   Sun,
   Trophy,
@@ -135,9 +136,9 @@ const el = {
   redoBtn: $('redo-btn'),
   eraseBtn: $('erase-btn'),
   notesBtn: $('notes-btn'),
+  fillCellNotesBtn: $('fill-cell-notes-btn'),
   autoNotesBtn: $('auto-notes-btn'),
   fillSinglesBtn: $('fill-singles-btn'),
-  trimNotesBtn: $('trim-notes-btn'),
   hintBtn: $('hint-btn'),
   difficultySelect: $('difficulty-select'),
   newGameBtn: $('new-game-btn'),
@@ -207,6 +208,11 @@ let userMenu = null;
 
 /** True while the board is behind the veil: paused, or a puzzle is being built. */
 const isVeiled = () => state.paused || state.generating;
+
+/** Play a sound effect unless the player switched them off in settings. */
+const sfx = (name) => {
+  if (state.settings.sound) playSound(name);
+};
 
 /* ------------------------------------------------------------------ */
 /* Theme                                                               */
@@ -386,7 +392,8 @@ function render() {
   el.notesBtn.setAttribute('aria-pressed', state.notesMode ? 'true' : 'false');
   el.autoNotesBtn.disabled = frozen;
   el.fillSinglesBtn.disabled = frozen;
-  el.trimNotesBtn.disabled = frozen;
+  el.fillCellNotesBtn.disabled =
+    frozen || state.selected === null || game.values[state.selected] !== 0;
   el.hintBtn.disabled = frozen;
   // Restarting is only worth offering once there is something to lose, and the
   // board behind the veil is not the one being restarted.
@@ -737,6 +744,7 @@ function enterDigit(digit, { asNote = state.notesMode } = {}) {
     const move = toggleNote(game, cell, digit);
     if (move) {
       state.hint = null;
+      sfx('note');
       announce(
         t(game.notes[cell] & (1 << (digit - 1)) ? 'announce.pencilIn' : 'announce.pencilOut', {
           digit,
@@ -750,6 +758,7 @@ function enterDigit(digit, { asNote = state.notesMode } = {}) {
     if (game.values[cell] === digit) {
       clearCell(game, cell);
       state.hint = null;
+      sfx('erase');
       announce(t('announce.cleared', { cell: cellName(cell) }));
     } else {
       const move = setValue(game, cell, digit, { autoClearNotes: state.settings.autoClearNotes });
@@ -758,8 +767,10 @@ function enterDigit(digit, { asNote = state.notesMode } = {}) {
       const isWrong = game.solution[cell] !== digit;
       if (isWrong && state.settings.checkAsYouGo) {
         recordMistake(game);
+        sfx('wrong');
         announce(t('announce.wrong', { digit, cell: cellName(cell) }));
       } else {
+        sfx('place');
         announce(t('announce.placed', { digit, cell: cellName(cell) }));
       }
     }
@@ -779,6 +790,7 @@ function eraseSelected() {
   state.interacted = true;
   if (clearCell(game, state.selected)) {
     state.hint = null;
+    sfx('erase');
     announce(t('announce.cleared', { cell: cellName(state.selected) }));
     afterMove();
   }
@@ -840,6 +852,7 @@ function showHint() {
     state.selected = hint.step.placements[0].cell;
   }
   render();
+  sfx('hint');
   announce(hint.message);
   focusBoardCell(state.selected);
 }
@@ -860,6 +873,7 @@ function applyHint() {
   state.hint = null;
 
   if (hint.step.placements.length) {
+    sfx('place');
     announce(
       t('announce.placedHint', {
         digit: hint.step.placements[0].digit,
@@ -970,6 +984,7 @@ function finishGame() {
   const isRecord = previousBest === null || game.elapsedMs < previousBest;
   render();
   showResult({ game, flawless, isRecord });
+  sfx('win');
   announce(
     t('announce.solved', { time: formatDuration(game.elapsedMs) }) +
       (isRecord ? t('announce.record') : '') +
@@ -1060,6 +1075,7 @@ const OPTION_KEYS = [
   'autoClearNotes',
   'showRemaining',
   'showTimer',
+  'sound',
 ];
 
 /**
@@ -1134,6 +1150,9 @@ function buildSettingsOptions() {
       state.settings[key] = input.checked;
       saveSettings(state.settings);
       render();
+      // Switching sounds back on answers with a note, so the effect is heard
+      // right there rather than only on the next move.
+      if (key === 'sound' && input.checked) sfx('note');
     });
 
     row.append(text, label);
@@ -1404,10 +1423,10 @@ document.addEventListener('keydown', (event) => {
       event.preventDefault();
       fillAllSingles();
       break;
-    case 'x':
-    case 'X':
+    case 'f':
+    case 'F':
       event.preventDefault();
-      trimCrowdedNotes();
+      fillSelectedNotes();
       break;
     case 'h':
     case 'H':
@@ -1454,6 +1473,7 @@ function fillAllNotes() {
     return;
   }
   state.hint = null;
+  sfx('note');
   announce(t('announce.notesFilled', { count: move.before.length }));
   afterMove();
 }
@@ -1486,6 +1506,7 @@ function fillAllSingles() {
       }
     }
   }
+  sfx(wrong ? 'wrong' : 'place');
   announce(
     wrong
       ? t('announce.singlesFilledWrong', { count: filled.length, wrong })
@@ -1494,18 +1515,22 @@ function fillAllSingles() {
   afterMove();
 }
 
-/** Rub out the marks of every cell holding more than two candidates. */
-function trimCrowdedNotes() {
+/** One-touch pencil marks for the selected cell only. */
+function fillSelectedNotes() {
   const game = state.game;
   if (!game || state.solved || isVeiled()) return;
+  if (state.selected === null) return;
+  const cell = state.selected;
+  if (isGiven(game, cell) || game.values[cell]) return;
   state.interacted = true;
-  const move = trimNotes(game);
+  const move = fillCellNotes(game, cell);
   if (!move) {
-    toast(t('toast.noCrowdedNotes'));
+    toast(t('toast.cellNotesCurrent'));
     return;
   }
   state.hint = null;
-  announce(t('announce.notesTrimmed', { count: move.before.length }));
+  sfx('note');
+  announce(t('announce.cellNotesFilled', { cell: cellName(cell) }));
   afterMove();
 }
 
@@ -1518,9 +1543,9 @@ function wire() {
   el.redoBtn.addEventListener('click', () => stepHistory('redo'));
   el.eraseBtn.addEventListener('click', eraseSelected);
   el.notesBtn.addEventListener('click', toggleNotesMode);
+  el.fillCellNotesBtn.addEventListener('click', fillSelectedNotes);
   el.autoNotesBtn.addEventListener('click', fillAllNotes);
   el.fillSinglesBtn.addEventListener('click', fillAllSingles);
-  el.trimNotesBtn.addEventListener('click', trimCrowdedNotes);
   el.hintBtn.addEventListener('click', showHint);
   el.hintApply.addEventListener('click', applyHint);
   el.hintClose.addEventListener('click', dismissHint);

@@ -15,6 +15,7 @@ describe('defaults', () => {
     expect(DEFAULT_SETTINGS.autoClearNotes).toBe(true);
     expect(DEFAULT_SETTINGS.showTimer).toBe(true);
     expect(DEFAULT_SETTINGS.showRemaining).toBe(true);
+    expect(DEFAULT_SETTINGS.sound).toBe(true);
   });
 });
 
@@ -26,11 +27,12 @@ describe('normalizeSettings', () => {
   });
 
   it('keeps stored preferences', () => {
-    const stored = { theme: 'dark', checkAsYouGo: false, showTimer: false };
+    const stored = { theme: 'dark', checkAsYouGo: false, showTimer: false, sound: false };
     const settings = normalizeSettings(stored);
     expect(settings.theme).toBe('dark');
     expect(settings.checkAsYouGo).toBe(false);
     expect(settings.showTimer).toBe(false);
+    expect(settings.sound).toBe(false);
     expect(settings.highlightPeers).toBe(true); // untouched, so still the default
   });
 

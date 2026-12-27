@@ -10,6 +10,7 @@ import {
   conflicts,
   correct,
   createGame,
+  fillCellNotes,
   fillNotes,
   fillSingles,
   isCorrect,
@@ -23,7 +24,6 @@ import {
   restart,
   setValue,
   toggleNote,
-  trimNotes,
   undo,
 } from '../src/game/state.js';
 
@@ -377,49 +377,70 @@ describe('fillSingles', () => {
   });
 });
 
-describe('trimNotes', () => {
-  const empties = (game) => [...Array(CELLS).keys()].filter((i) => !game.values[i]);
+describe('fillCellNotes', () => {
+  /** The candidates `i` should hold: every digit none of its peers uses. */
+  const expected = (game, i) => {
+    let mask = 0;
+    for (let d = 1; d <= 9; d++) {
+      if (!PEERS[i].some((p) => game.values[p] === d)) mask |= maskOf(d);
+    }
+    return mask;
+  };
 
-  it('erases the marks of cells holding more than two candidates', () => {
+  it('writes the basic candidates into the chosen cell only', () => {
     const game = newGame();
-    const [wide, pair, lone] = empties(game);
-    for (const d of [1, 2, 3]) toggleNote(game, wide, d);
-    for (const d of [4, 5]) toggleNote(game, pair, d);
-    toggleNote(game, lone, 6);
-    const pairMarks = game.notes[pair];
-    const loneMarks = game.notes[lone];
-
-    const move = trimNotes(game);
-
-    expect(move).not.toBeNull();
-    expect(game.notes[wide]).toBe(0);
-    expect(game.notes[pair]).toBe(pairMarks);
-    expect(game.notes[lone]).toBe(loneMarks);
+    const cell = firstEmpty(game);
+    const others = [...Array(CELLS).keys()].filter((i) => i !== cell && !game.values[i]);
+    expect(fillCellNotes(game, cell)).not.toBeNull();
+    expect(game.notes[cell]).toBe(expected(game, cell));
+    for (const i of others) expect(game.notes[i]).toBe(0);
   });
 
-  it('never touches a digit', () => {
+  it('replaces hand-made marks in that cell, stale ones included', () => {
     const game = newGame();
-    const [cell] = empties(game);
-    for (const d of [1, 2, 3]) toggleNote(game, cell, d);
-    trimNotes(game);
-    expect([...game.values]).toEqual([...game.puzzle]);
+    const cell = firstEmpty(game);
+    const stale = findPeerDigit(game, cell);
+    toggleNote(game, cell, stale);
+    toggleNote(game, cell, solution[cell]);
+    fillCellNotes(game, cell);
+    expect(game.notes[cell] & maskOf(stale)).toBe(0);
+    expect(game.notes[cell]).toBe(expected(game, cell));
   });
 
-  it('undoes the whole sweep in one step', () => {
+  it('never restores a candidate a hint ruled out', () => {
     const game = newGame();
-    const marked = empties(game).slice(0, 3);
-    for (const i of marked) for (const d of [1, 2, 3]) toggleNote(game, i, d);
-    const before = marked.map((i) => game.notes[i]);
+    const cell = firstEmpty(game);
+    applyEliminations(game, [{ cell, digit: solution[cell] }]);
+    fillCellNotes(game, cell);
+    expect(game.notes[cell]).toBe(expected(game, cell) & ~maskOf(solution[cell]));
+  });
 
-    trimNotes(game);
-    for (const i of marked) expect(game.notes[i]).toBe(0);
+  it('leaves clues and filled cells alone', () => {
+    const game = newGame();
+    expect(fillCellNotes(game, firstGiven(game))).toBeNull();
+    const cell = firstEmpty(game);
+    setValue(game, cell, solution[cell]);
+    expect(fillCellNotes(game, cell)).toBeNull();
+    expect(game.notes[cell]).toBe(0);
+  });
+
+  it('reports nothing to do when the marks are already current', () => {
+    const game = newGame();
+    const cell = firstEmpty(game);
+    fillCellNotes(game, cell);
+    expect(fillCellNotes(game, cell)).toBeNull();
+  });
+
+  it('undoes and redoes in one step', () => {
+    const game = newGame();
+    const cell = firstEmpty(game);
+    fillCellNotes(game, cell);
+    const filled = game.notes[cell];
+    expect(filled).not.toBe(0);
     undo(game);
-    marked.forEach((i, n) => expect(game.notes[i]).toBe(before[n]));
-  });
-
-  it('reports nothing when no cell is crowded', () => {
-    const game = newGame();
-    expect(trimNotes(game)).toBeNull();
+    expect(game.notes[cell]).toBe(0);
+    redo(game);
+    expect(game.notes[cell]).toBe(filled);
   });
 });
 
