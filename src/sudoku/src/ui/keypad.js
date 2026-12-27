@@ -8,6 +8,8 @@
  * were not using.
  */
 
+import { t } from '../i18n/index.js';
+
 export function createKeypad(root, { onDigit }) {
   const keys = [];
   /** Set while the board cannot be edited at all: paused, or finished. */
@@ -57,13 +59,15 @@ export function createKeypad(root, { onDigit }) {
       key.el.classList.toggle('selected-digit', !view.notesMode && key.digit === view.selectedDigit);
       key.el.setAttribute('aria-disabled', inert || exhausted ? 'true' : 'false');
       key.el.title = view.notesMode
-        ? `Pencil in ${key.digit}`
+        ? t('keypad.pencil', { digit: key.digit })
         : exhausted
-          ? `All nine ${key.digit}s are placed`
-          : `Enter ${key.digit} (${left} left)`;
+          ? t('keypad.exhausted', { digit: key.digit })
+          : t('keypad.enter', { digit: key.digit, left });
       key.el.setAttribute(
         'aria-label',
-        view.notesMode ? `Pencil in ${key.digit}` : `${key.digit}, ${left} remaining`,
+        view.notesMode
+          ? t('keypad.pencil', { digit: key.digit })
+          : t('keypad.remaining', { digit: key.digit, left }),
       );
 
       const text = view.showRemaining && !exhausted ? String(left) : '';

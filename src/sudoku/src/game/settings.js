@@ -8,9 +8,14 @@
 
 export const THEMES = ['light', 'dark', 'system'];
 
+/** Interface language choices; 'system' follows the browser's languages. */
+export const LANGUAGES = ['system', 'en', 'zh-CN'];
+
 export const DEFAULT_SETTINGS = {
   /** System, so the app matches the OS the first time it is opened. */
   theme: 'system',
+  /** System, so the interface speaks the browser's language out of the box. */
+  language: 'system',
   /** Dim the row, column and box of the selected cell: the scan a player is
    *  doing anyway, and the single biggest reduction in visual work. */
   highlightPeers: true,
@@ -21,6 +26,12 @@ export const DEFAULT_SETTINGS = {
    *  alternative is discovering it twenty moves later with no way back. Off
    *  is the purist setting, and it is one tap away. */
   checkAsYouGo: true,
+  /** Refuse to overwrite a digit that is already right: a board is lost more
+   *  often to one careless tap than to a hard puzzle. Off leaves every cell
+   *  editable, which is what a player who likes to reuse a cell for testing a
+   *  thought needs, and it is the setting that keeps the board from telling
+   *  them which of their entries are right. */
+  lockCorrect: true,
   /** Placing a digit rubs it out of its peers' pencil marks: the bookkeeping
    *  a player would otherwise do by hand. */
   autoClearNotes: true,
@@ -35,8 +46,9 @@ export function normalizeSettings(raw) {
   const settings = { ...DEFAULT_SETTINGS };
   if (!raw || typeof raw !== 'object') return settings;
   if (THEMES.includes(raw.theme)) settings.theme = raw.theme;
+  if (LANGUAGES.includes(raw.language)) settings.language = raw.language;
   for (const key of Object.keys(DEFAULT_SETTINGS)) {
-    if (key === 'theme') continue;
+    if (key === 'theme' || key === 'language') continue;
     if (typeof raw[key] === 'boolean') settings[key] = raw[key];
   }
   return settings;

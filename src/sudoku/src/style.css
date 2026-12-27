@@ -86,7 +86,8 @@ body {
   overflow: hidden;
   background: var(--bg);
   color: var(--text);
-  font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
   font-size: 15px;
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
@@ -588,6 +589,25 @@ puter-user-menu::part(apps-panel) {
   color: var(--danger);
 }
 
+/* A locked entry keeps the colour of any other answer of the player's: it is
+   theirs, and it should still read that way. Only a corner dot and the cursor
+   say it is settled, so the difference survives greyscale and does not shout
+   in a colour the digits already use. */
+.cell.locked {
+  cursor: default;
+}
+
+.cell.locked::before {
+  content: '';
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--good);
+}
+
 .cell-value {
   pointer-events: none;
 }
@@ -807,10 +827,13 @@ puter-user-menu::part(apps-panel) {
 }
 
 /* Tools */
+/* Two rows of four: the moves on the first, the mark-keeping aids on the
+   second. The labels are kept to three characters, which is what lets four
+   sit side by side even in the narrowest sidebar. */
 .tools {
   display: grid;
   flex: none;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 6px;
 }
 
@@ -981,9 +1004,21 @@ select {
 }
 
 .button-row {
-  display: grid;
-  grid-template-columns: 1.25fr 1fr;
+  display: flex;
+  flex-wrap: wrap;
   gap: 8px;
+}
+
+/* One label per line, always: three of them cannot share a row inside the
+   322px sidebar without breaking mid-word, and a button whose text splits in
+   two reads as broken. So the row gives up a column instead, and what is left
+   grows to fill the width. A shared basis is what keeps two buttons on the same
+   row the same width however short their labels are; `min-width: max-content`
+   rather than `nowrap` so a longer translation widens its own button instead of
+   overflowing it. */
+.button-row .btn {
+  flex: 1 1 8rem;
+  min-width: max-content;
 }
 
 .btn {
@@ -1280,6 +1315,14 @@ a:focus-visible {
   color: var(--muted);
   font-size: 12px;
   line-height: 1.4;
+}
+
+/* The language picker sits where a switch would, so it keeps the row's
+   rhythm instead of stretching to the full width a form select wants. */
+.option-select {
+  width: auto;
+  min-width: 132px;
+  flex-shrink: 0;
 }
 
 /* A switch built from a checkbox, so it keeps every keyboard and

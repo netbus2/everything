@@ -10,6 +10,7 @@ import {
   ChartNoAxesColumn,
   Check,
   Eraser,
+  Focus,
   Lightbulb,
   LogOut,
   Monitor,
@@ -19,11 +20,14 @@ import {
   PencilOff,
   Plus,
   Redo2,
+  RotateCcw,
+  Scissors,
   Settings,
   Sun,
   Trophy,
   Undo2,
   UserRound,
+  WandSparkles,
   X,
 } from 'lucide';
 
@@ -37,7 +41,11 @@ import {
   canUndo,
   clearCell,
   conflicts,
+  correct,
   createGame,
+  fillNotes,
+  fillSingles,
+  isCorrect,
   isFlawless,
   isGiven,
   isSolved,
@@ -45,8 +53,10 @@ import {
   recordMistake,
   redo,
   remaining,
+  restart,
   setValue,
   toggleNote,
+  trimNotes,
   undo,
 } from './game/state.js';
 import { resolveTheme } from './game/settings.js';
@@ -69,6 +79,7 @@ import * as account from './net/puter.js';
 import { createBoardView } from './ui/boardView.js';
 import { createKeypad } from './ui/keypad.js';
 import { inUserMenu, mountUserMenu, setUserMenuTheme } from './ui/userMenu.js';
+import { LANGUAGE_IDS, LANGUAGE_NAMES, getLocale, resolveLocale, setLocale, t } from './i18n/index.js';
 
 // Every icon index.html and this module reference. Named imports rather than
 // the whole set, so the bundle carries twenty glyphs instead of sixteen hundred.
@@ -77,6 +88,7 @@ const ICONS = {
   ChartNoAxesColumn,
   Check,
   Eraser,
+  Focus,
   Lightbulb,
   LogOut,
   Monitor,
@@ -86,11 +98,14 @@ const ICONS = {
   PencilOff,
   Plus,
   Redo2,
+  RotateCcw,
+  Scissors,
   Settings,
   Sun,
   Trophy,
   Undo2,
   UserRound,
+  WandSparkles,
   X,
 };
 
@@ -120,9 +135,13 @@ const el = {
   redoBtn: $('redo-btn'),
   eraseBtn: $('erase-btn'),
   notesBtn: $('notes-btn'),
+  autoNotesBtn: $('auto-notes-btn'),
+  fillSinglesBtn: $('fill-singles-btn'),
+  trimNotesBtn: $('trim-notes-btn'),
   hintBtn: $('hint-btn'),
   difficultySelect: $('difficulty-select'),
   newGameBtn: $('new-game-btn'),
+  restartBtn: $('restart-btn'),
   dailyBtn: $('daily-btn'),
   controlsHint: $('controls-hint'),
   statsBtn: $('stats-btn'),
@@ -177,6 +196,8 @@ const state = {
   nextDifficulty: 'medium',
   accountName: null,
   signedIn: false,
+  /** What startPuzzle is building, so a language switch can retitle the veil. */
+  buildRequest: null,
 };
 
 let boardView;
@@ -223,6 +244,47 @@ for (const button of document.querySelectorAll('[data-theme-choice]')) {
     saveSettings(state.settings);
     applyTheme();
   });
+}
+
+/* ------------------------------------------------------------------ */
+/* Language                                                            */
+/* ------------------------------------------------------------------ */
+
+/** Fill the static markup annotated in index.html: text, titles, aria-labels. */
+function applyStaticI18n() {
+  for (const node of document.querySelectorAll('[data-i18n]')) {
+    node.textContent = t(node.dataset.i18n);
+  }
+  for (const node of document.querySelectorAll('[data-i18n-title]')) {
+    node.title = t(node.dataset.i18nTitle);
+  }
+  for (const node of document.querySelectorAll('[data-i18n-aria]')) {
+    node.setAttribute('aria-label', t(node.dataset.i18nAria));
+  }
+}
+
+/**
+ * Resolve the settings language and repaint every word on screen. Everything
+ * dynamic reads t() at render time, so a switch is a re-render, not a reload:
+ * the board, the clock and the puzzle in progress are untouched.
+ */
+function applyLanguage() {
+  setLocale(resolveLocale(state.settings.language));
+  document.documentElement.lang = getLocale();
+  document.title = t('app.title');
+  document.querySelector('meta[name="description"]')?.setAttribute('content', t('app.description'));
+  applyStaticI18n();
+  buildDifficultySelect();
+  // The hint on screen was written in the old language. nextHint is
+  // deterministic for a position, so this is the same deduction re-worded,
+  // and chargedHint still matches it: no second charge.
+  if (state.hint && state.game && !state.solved) state.hint = nextHint(state.game);
+  if (state.paused) showPauseVeil();
+  if (state.generating && state.buildRequest) {
+    el.veilTitle.textContent = buildTitle(state.buildRequest);
+  }
+  render();
+  renderAccount();
 }
 
 /* ------------------------------------------------------------------ */
@@ -290,6 +352,7 @@ function render() {
   // says so rather than looking live and doing nothing when pressed.
   const frozen = state.solved || isVeiled();
   const wrong = state.settings.checkAsYouGo ? mistakes(game) : new Set();
+  const locked = state.settings.lockCorrect ? correct(game) : new Set();
   const hintFocus = new Set(state.hint?.focus ?? []);
   const hintTarget =
     state.hint?.kind === 'step' ? (state.hint.step.placements[0]?.cell ?? null) : null;
@@ -299,6 +362,7 @@ function render() {
     highlightPeers: state.settings.highlightPeers,
     highlightSame: state.settings.highlightSame,
     wrong,
+    locked,
     conflicts: conflicts(game),
     hintFocus,
     hintTarget,
@@ -309,32 +373,42 @@ function render() {
     notesMode: state.notesMode,
     showRemaining: state.settings.showRemaining,
     selectedDigit: state.selected === null ? 0 : game.values[state.selected],
-    disabled: frozen,
+    // A locked cell takes no digits and no pencil marks, so the keys that would
+    // put them there go dark rather than looking live and refusing.
+    disabled: frozen || (state.selected !== null && locked.has(state.selected)),
   });
 
   el.undoBtn.disabled = frozen || !canUndo(game);
   el.redoBtn.disabled = frozen || !canRedo(game);
-  el.eraseBtn.disabled = frozen || state.selected === null || isGiven(game, state.selected);
+  el.eraseBtn.disabled =
+    frozen || state.selected === null || isGiven(game, state.selected) || locked.has(state.selected);
   el.notesBtn.disabled = frozen;
   el.notesBtn.setAttribute('aria-pressed', state.notesMode ? 'true' : 'false');
+  el.autoNotesBtn.disabled = frozen;
+  el.fillSinglesBtn.disabled = frozen;
+  el.trimNotesBtn.disabled = frozen;
   el.hintBtn.disabled = frozen;
+  // Restarting is only worth offering once there is something to lose, and the
+  // board behind the veil is not the one being restarted.
+  el.restartBtn.disabled = frozen || !hasProgress(game);
 
   const spec = DIFFICULTIES[game.difficulty] ?? DIFFICULTIES.medium;
   el.statusDifficulty.textContent = spec.label;
   el.statusNote.textContent = game.daily
-    ? `Daily puzzle, ${formatDate(game.daily)}`
-    : `${game.givens ?? countGivens(game)} clues`;
+    ? t('status.daily', { date: formatDate(game.daily) })
+    : t('status.clues', { count: game.givens ?? countGivens(game) });
 
   const filled = countFilled(game);
   el.progress.setAttribute('aria-valuenow', String(filled));
-  el.progress.setAttribute('aria-valuetext', `${filled} of 81 cells filled`);
+  el.progress.setAttribute('aria-valuetext', t('progress.value', { filled }));
   el.progressFill.style.width = `${(100 * filled) / CELLS}%`;
   el.progress.classList.toggle('complete', state.solved);
 
   el.clock.hidden = !state.settings.showTimer;
   el.pauseBtn.hidden = state.solved;
-  el.pauseBtn.setAttribute('aria-label', state.paused ? 'Resume' : 'Pause');
-  el.pauseBtn.title = state.paused ? 'Resume' : 'Pause';
+  const pauseLabel = state.paused ? t('action.resume') : t('action.pause');
+  el.pauseBtn.setAttribute('aria-label', pauseLabel);
+  el.pauseBtn.title = pauseLabel;
   renderClock();
   renderHintCard();
 }
@@ -355,7 +429,7 @@ function renderHintCard() {
   }
   el.hintCard.hidden = false;
   el.hintBadge.textContent =
-    hint.kind === 'step' ? hint.step.label : hint.kind === 'mistake' ? 'Mistake' : 'Stuck';
+    hint.kind === 'step' ? hint.step.label : hint.kind === 'mistake' ? t('hint.mistake') : t('hint.stuck');
   el.hintText.textContent = hint.message;
   // Only a real deduction can be applied; a mistake is the player's to undo,
   // and being stuck has nothing to apply.
@@ -374,11 +448,11 @@ const countGivens = (game) => {
   return n;
 };
 
-/** "21 Aug" for a `YYYY-MM-DD` key, in the player's locale. */
+/** "21 Aug" / "8月21日" for a `YYYY-MM-DD` key, in the interface language. */
 function formatDate(isoDate) {
   const [y, m, d] = isoDate.split('-').map(Number);
   const date = new Date(y, (m || 1) - 1, d || 1);
-  return date.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+  return date.toLocaleDateString(getLocale(), { day: 'numeric', month: 'short' });
 }
 
 /* ------------------------------------------------------------------ */
@@ -458,6 +532,12 @@ const hideVeil = () => {
   el.board.inert = false;
 };
 
+/** The veil's title while a puzzle is being built. */
+const buildTitle = ({ difficulty, daily }) =>
+  daily
+    ? t('veil.buildDaily')
+    : t('veil.build', { difficulty: DIFFICULTIES[difficulty].label });
+
 /**
  * Start a puzzle. Generation is asynchronous (it runs in a worker), so the
  * board is veiled while it happens rather than the tab freezing.
@@ -466,6 +546,7 @@ const hideVeil = () => {
 async function startPuzzle({ difficulty, daily = null }) {
   if (state.generating) return;
   state.generating = true;
+  state.buildRequest = { difficulty, daily };
   // The buttons that would start a second build, disabled for as long as this
   // one runs, so a second press reads as unavailable rather than ignored.
   el.newGameBtn.disabled = true;
@@ -478,11 +559,7 @@ async function startPuzzle({ difficulty, daily = null }) {
   render();
   showVeil({
     spinner: true,
-    // "your <Label>" rather than "a <label>", so the wording does not need to
-    // know that Expert takes "an" and the other three take "a".
-    title: daily
-      ? 'Building the daily puzzle…'
-      : `Building your ${DIFFICULTIES[difficulty].label} puzzle…`,
+    title: buildTitle({ difficulty, daily }),
   });
 
   try {
@@ -497,11 +574,13 @@ async function startPuzzle({ difficulty, daily = null }) {
     game.givens = result.givens;
     adoptGame(game, { fresh: true });
     announce(
-      `New ${DIFFICULTIES[game.difficulty].label} puzzle, ${result.givens} clues. ` +
-        `Use the arrow keys to move and 1 to 9 to enter a digit.`,
+      t('announce.newPuzzle', {
+        difficulty: DIFFICULTIES[game.difficulty].label,
+        clues: result.givens,
+      }),
     );
   } catch {
-    toast('Could not build a puzzle. Please try again.');
+    toast(t('toast.buildFailed'));
     // Give the board back exactly as it was, running clock included.
     if (wasPaused) {
       showPauseVeil();
@@ -511,6 +590,7 @@ async function startPuzzle({ difficulty, daily = null }) {
     }
   } finally {
     state.generating = false;
+    state.buildRequest = null;
     el.newGameBtn.disabled = false;
     el.dailyBtn.disabled = false;
     render();
@@ -558,13 +638,48 @@ const hasProgress = (game) =>
 async function confirmNewPuzzle(action) {
   if (hasProgress(state.game)) {
     const ok = await confirmAction({
-      title: 'Start a new puzzle?',
-      body: 'This one is unfinished. Its progress will be discarded.',
-      confirmLabel: 'Start new',
+      title: t('confirm.newTitle'),
+      body: t('confirm.newBody'),
+      confirmLabel: t('confirm.newYes'),
     });
     if (!ok) return;
   }
   await action();
+}
+
+/**
+ * Start the puzzle in play over: the clues stay, everything the player added
+ * goes, and the clock runs from zero. The grid is the same one, so a reload
+ * finds the restarted board rather than the old progress.
+ */
+async function restartPuzzle() {
+  const game = state.game;
+  // Only reachable from a live button, which render() disables while the board
+  // is veiled, finished, or still nothing but clues.
+  if (!game || state.generating || state.solved || isVeiled()) return;
+  state.interacted = true;
+  // Time stops while the question is on screen: reading a dialog is not play.
+  state.timer.pause();
+  const ok = await confirmAction({
+    title: t('confirm.restartTitle'),
+    body: t('confirm.restartBody'),
+    confirmLabel: t('confirm.restartYes'),
+  });
+  if (!ok) {
+    if (!document.hidden) state.timer.start();
+    return;
+  }
+  restart(game);
+  state.selected = firstEmptyCell(game);
+  state.hint = null;
+  state.chargedHint = null;
+  state.timer.reset();
+  // A hidden tab gets its clock from visibilitychange, as everywhere else.
+  if (!document.hidden) state.timer.start();
+  render();
+  scheduleSave();
+  announce(t('announce.restarted'));
+  boardView.focusCell(state.selected);
 }
 
 /* ------------------------------------------------------------------ */
@@ -595,12 +710,24 @@ function select(index) {
   boardView.focusCell(index);
 }
 
+/**
+ * Whether the digit standing in the selected cell is protected, which is what
+ * the lock setting decides: a cell already right takes no further edits.
+ */
+const selectedIsLocked = (game) => state.settings.lockCorrect && isCorrect(game, state.selected);
+
 function enterDigit(digit, { asNote = state.notesMode } = {}) {
   const game = state.game;
   if (!game || state.solved || state.paused || state.selected === null) return;
   const cell = state.selected;
   if (isGiven(game, cell)) {
-    announce('That cell is one of the puzzle’s clues.');
+    announce(t('announce.given'));
+    return;
+  }
+  if (selectedIsLocked(game)) {
+    // Reached from the keyboard, where the darkened keys and the settled cell
+    // are the only other thing saying why nothing happened.
+    toast(t('toast.locked'));
     return;
   }
   state.interacted = true;
@@ -610,7 +737,12 @@ function enterDigit(digit, { asNote = state.notesMode } = {}) {
     const move = toggleNote(game, cell, digit);
     if (move) {
       state.hint = null;
-      announce(`Pencilled ${digit} ${game.notes[cell] & (1 << (digit - 1)) ? 'in' : 'out'} at ${cellName(cell)}`);
+      announce(
+        t(game.notes[cell] & (1 << (digit - 1)) ? 'announce.pencilIn' : 'announce.pencilOut', {
+          digit,
+          cell: cellName(cell),
+        }),
+      );
     }
   } else {
     // Tapping the digit already there clears it: the fastest way to fix a
@@ -618,7 +750,7 @@ function enterDigit(digit, { asNote = state.notesMode } = {}) {
     if (game.values[cell] === digit) {
       clearCell(game, cell);
       state.hint = null;
-      announce(`Cleared ${cellName(cell)}`);
+      announce(t('announce.cleared', { cell: cellName(cell) }));
     } else {
       const move = setValue(game, cell, digit, { autoClearNotes: state.settings.autoClearNotes });
       if (!move) return;
@@ -626,9 +758,9 @@ function enterDigit(digit, { asNote = state.notesMode } = {}) {
       const isWrong = game.solution[cell] !== digit;
       if (isWrong && state.settings.checkAsYouGo) {
         recordMistake(game);
-        announce(`${digit} at ${cellName(cell)} is wrong`);
+        announce(t('announce.wrong', { digit, cell: cellName(cell) }));
       } else {
-        announce(`${digit} at ${cellName(cell)}`);
+        announce(t('announce.placed', { digit, cell: cellName(cell) }));
       }
     }
   }
@@ -640,10 +772,14 @@ function eraseSelected() {
   const game = state.game;
   if (!game || state.solved || state.paused || state.selected === null) return;
   if (isGiven(game, state.selected)) return;
+  if (selectedIsLocked(game)) {
+    toast(t('toast.locked'));
+    return;
+  }
   state.interacted = true;
   if (clearCell(game, state.selected)) {
     state.hint = null;
-    announce(`Cleared ${cellName(state.selected)}`);
+    announce(t('announce.cleared', { cell: cellName(state.selected) }));
     afterMove();
   }
 }
@@ -661,7 +797,7 @@ function stepHistory(direction) {
   // without hunting for it.
   const touched = direction === 'undo' ? move.before : move.after;
   if (touched.length) state.selected = touched[0].i;
-  announce(direction === 'undo' ? 'Undone' : 'Redone');
+  announce(direction === 'undo' ? t('announce.undone') : t('announce.redone'));
   afterMove();
   focusBoardCell(state.selected);
 }
@@ -724,16 +860,21 @@ function applyHint() {
   state.hint = null;
 
   if (hint.step.placements.length) {
-    announce(`Placed ${hint.step.placements[0].digit} at ${cellName(hint.step.placements[0].cell)}`);
+    announce(
+      t('announce.placedHint', {
+        digit: hint.step.placements[0].digit,
+        cell: cellName(hint.step.placements[0].cell),
+      }),
+    );
   } else {
     // An elimination only shows on the board where there were pencil marks to
     // rub out, so with none the card would simply vanish and look like a button
     // that did nothing. The deduction is still recorded and still moves the next
     // hint forward, so it is worth saying that out loud.
     const n = hint.step.eliminations.length;
-    const message = `${n} candidate${n === 1 ? '' : 's'} ruled out`;
+    const message = n === 1 ? t('announce.eliminatedOne') : t('announce.eliminatedMany', { count: n });
     announce(message);
-    toast(`${message}.`);
+    toast(n === 1 ? t('toast.eliminatedOne') : t('toast.eliminatedMany', { count: n }));
   }
   afterMove();
   boardView.focusCell(state.selected);
@@ -760,8 +901,8 @@ function dismissHint() {
 function showPauseVeil() {
   showVeil({
     icon: 'pause',
-    title: 'Paused',
-    button: 'Resume',
+    title: t('veil.paused'),
+    button: t('veil.resume'),
     onButton: () => setPaused(false),
   });
   // Focus follows the only live control, so Enter resumes and a screen reader
@@ -777,12 +918,12 @@ function setPaused(paused) {
     state.timer.pause();
     flushSave();
     showPauseVeil();
-    announce('Paused');
+    announce(t('announce.paused'));
   } else {
     state.timer.start();
     hideVeil();
     boardView.focusCell(state.selected);
-    announce('Resumed');
+    announce(t('announce.resumed'));
   }
   render();
 }
@@ -830,25 +971,25 @@ function finishGame() {
   render();
   showResult({ game, flawless, isRecord });
   announce(
-    `Solved in ${formatDuration(game.elapsedMs)}.` +
-      (isRecord ? ' A new best time.' : '') +
-      (flawless ? ' No hints, no mistakes.' : ''),
+    t('announce.solved', { time: formatDuration(game.elapsedMs) }) +
+      (isRecord ? t('announce.record') : '') +
+      (flawless ? t('announce.flawless') : ''),
   );
 }
 
 function showResult({ game, flawless, isRecord }) {
   const spec = DIFFICULTIES[game.difficulty] ?? DIFFICULTIES.medium;
   el.solvedSub.textContent = game.daily
-    ? `${spec.label} daily puzzle for ${formatDate(game.daily)}.`
-    : `${spec.label} puzzle complete.`;
+    ? t('solved.subDaily', { difficulty: spec.label, date: formatDate(game.daily) })
+    : t('solved.sub', { difficulty: spec.label });
 
   const streak = game.daily ? dailyStreakOn(state.stats, game.daily) : 0;
   const cells = [
-    { label: 'Time', value: formatDuration(game.elapsedMs), record: isRecord },
-    { label: 'Hints', value: String(game.hintsUsed), record: false },
+    { label: t('result.time'), value: formatDuration(game.elapsedMs), record: isRecord },
+    { label: t('result.hints'), value: String(game.hintsUsed), record: false },
     game.daily
-      ? { label: 'Streak', value: `${streak}`, record: false }
-      : { label: 'Clean', value: flawless ? 'Yes' : 'No', record: flawless },
+      ? { label: t('result.streak'), value: `${streak}`, record: false }
+      : { label: t('result.clean'), value: flawless ? t('result.yes') : t('result.no'), record: flawless },
   ];
 
   el.resultGrid.innerHTML = '';
@@ -904,62 +1045,93 @@ function openStats() {
   const streak = dailyStreakOn(state.stats, today);
   const best = state.stats.daily.best;
   el.statsSub.textContent = streak
-    ? `Daily streak ${streak}, best ${best}.`
+    ? t('stats.streak', { streak, best })
     : best
-      ? `No daily streak right now. Best was ${best}.`
-      : 'Solve the daily puzzle to start a streak.';
+      ? t('stats.noStreak', { best })
+      : t('stats.startStreak');
   el.statsDialog.showModal();
 }
 
-const OPTIONS = [
-  {
-    key: 'checkAsYouGo',
-    name: 'Check as I go',
-    note: 'Mark a digit red the moment it cannot be right.',
-  },
-  {
-    key: 'highlightPeers',
-    name: 'Highlight row, column and box',
-    note: 'Shade everything the selected cell can see.',
-  },
-  { key: 'highlightSame', name: 'Highlight matching digits', note: 'Pick out every copy of the selected digit.' },
-  {
-    key: 'autoClearNotes',
-    name: 'Tidy pencil marks',
-    note: 'Placing a digit rubs it out of the cells it rules out.',
-  },
-  { key: 'showRemaining', name: 'Show digits remaining', note: 'A count on each key of how many are left.' },
-  { key: 'showTimer', name: 'Show the clock', note: 'Times are still recorded either way.' },
+const OPTION_KEYS = [
+  'checkAsYouGo',
+  'lockCorrect',
+  'highlightPeers',
+  'highlightSame',
+  'autoClearNotes',
+  'showRemaining',
+  'showTimer',
 ];
 
-function openSettings() {
+/**
+ * The settings dialog's contents. Rebuilt on open and again after a language
+ * change, so every row reads in the language just chosen.
+ */
+function buildSettingsOptions() {
   el.optionList.innerHTML = '';
-  for (const option of OPTIONS) {
+
+  // Language first: it changes every other word in this dialog.
+  const langRow = document.createElement('div');
+  langRow.className = 'option';
+  const langText = document.createElement('div');
+  langText.className = 'option-text';
+  const langName = document.createElement('p');
+  langName.className = 'option-name';
+  langName.textContent = t('settings.language');
+  const langNote = document.createElement('p');
+  langNote.className = 'option-note';
+  langNote.textContent = t('settings.languageNote');
+  langText.append(langName, langNote);
+
+  const langSelect = document.createElement('select');
+  langSelect.className = 'option-select';
+  langSelect.id = 'language-select';
+  langSelect.setAttribute('aria-label', t('settings.language'));
+  for (const id of LANGUAGE_IDS) {
+    const option = document.createElement('option');
+    option.value = id;
+    option.textContent = id === 'system' ? t('language.system') : LANGUAGE_NAMES[id];
+    langSelect.append(option);
+  }
+  langSelect.value = state.settings.language;
+  langSelect.addEventListener('change', () => {
+    state.settings.language = langSelect.value;
+    saveSettings(state.settings);
+    applyLanguage();
+    // applyLanguage does not rebuild this open dialog; do it here and hand
+    // focus back to the replacement select, which the rebuild discarded.
+    buildSettingsOptions();
+    document.getElementById('language-select')?.focus();
+  });
+  langRow.append(langText, langSelect);
+  el.optionList.append(langRow);
+
+  for (const key of OPTION_KEYS) {
     const row = document.createElement('div');
     row.className = 'option';
 
+    const name = t(`option.${key}.name`);
     const text = document.createElement('div');
     text.className = 'option-text';
-    const name = document.createElement('p');
-    name.className = 'option-name';
-    name.textContent = option.name;
+    const nameEl = document.createElement('p');
+    nameEl.className = 'option-name';
+    nameEl.textContent = name;
     const note = document.createElement('p');
     note.className = 'option-note';
-    note.textContent = option.note;
-    text.append(name, note);
+    note.textContent = t(`option.${key}.note`);
+    text.append(nameEl, note);
 
     const label = document.createElement('label');
     label.className = 'switch';
     const input = document.createElement('input');
     input.type = 'checkbox';
-    input.checked = !!state.settings[option.key];
-    input.setAttribute('aria-label', option.name);
+    input.checked = !!state.settings[key];
+    input.setAttribute('aria-label', name);
     const track = document.createElement('span');
     track.className = 'switch-track';
     label.append(input, track);
 
     input.addEventListener('change', () => {
-      state.settings[option.key] = input.checked;
+      state.settings[key] = input.checked;
       saveSettings(state.settings);
       render();
     });
@@ -967,6 +1139,10 @@ function openSettings() {
     row.append(text, label);
     el.optionList.append(row);
   }
+}
+
+function openSettings() {
+  buildSettingsOptions();
   el.settingsDialog.showModal();
 }
 
@@ -985,25 +1161,23 @@ function renderAccount() {
   const hosted = account.isHostedSession();
 
   if (!state.signedIn) {
-    el.accountName.textContent = 'Sign in';
+    el.accountName.textContent = t('account.signIn');
     el.accountBtn.disabled = false;
-    el.accountBtn.title = 'Sign in to carry your puzzles and times between devices';
-    el.accountBtn.setAttribute('aria-label', 'Sign in with Puter');
+    el.accountBtn.title = t('account.signInTitle');
+    el.accountBtn.setAttribute('aria-label', t('account.signInAria'));
     return;
   }
 
-  el.accountName.textContent = state.accountName ?? 'Signed in';
+  el.accountName.textContent = state.accountName ?? t('account.signedIn');
   // Inside a Puter app the session belongs to the shell around us, so there is
   // no sign-out to offer: the button becomes a label saying who is signed in.
   // https://docs.puter.com/Utils/env/
   el.accountBtn.disabled = hosted;
-  el.accountBtn.title = hosted
-    ? `Signed in as ${state.accountName ?? 'your Puter account'}`
-    : 'Sign out';
-  el.accountBtn.setAttribute(
-    'aria-label',
-    hosted ? `Signed in as ${state.accountName ?? 'your Puter account'}` : 'Sign out',
-  );
+  const signedInAs = t('account.signedInAs', {
+    name: state.accountName ?? t('account.puterAccount'),
+  });
+  el.accountBtn.title = hosted ? signedInAs : t('account.signOut');
+  el.accountBtn.setAttribute('aria-label', hosted ? signedInAs : t('account.signOut'));
 }
 
 async function onAccountClick() {
@@ -1027,11 +1201,7 @@ async function followSignIn() {
   await refreshAccount();
   if (!state.signedIn) return;
   const adopted = await syncEverything({ adoptCloudGame: !state.interacted });
-  toast(
-    adopted
-      ? 'Signed in, and picked up the puzzle you left on another device.'
-      : 'Signed in. Your times and puzzles now follow you.',
-  );
+  toast(adopted ? t('toast.signedInAdopted') : t('toast.signedIn'));
 }
 
 /**
@@ -1040,9 +1210,9 @@ async function followSignIn() {
  */
 async function requestSignOut() {
   const ok = await confirmAction({
-    title: 'Sign out?',
-    body: 'Your records stay in your account. This device keeps its own copy.',
-    confirmLabel: 'Sign out',
+    title: t('confirm.signOutTitle'),
+    body: t('confirm.signOutBody'),
+    confirmLabel: t('confirm.signOutYes'),
   });
   if (!ok) return;
   // The account's copy of the puzzle trails the board by a few seconds (see
@@ -1061,7 +1231,7 @@ function followSignOut() {
   state.signedIn = false;
   state.accountName = null;
   renderAccount();
-  toast('Signed out.');
+  toast(t('toast.signedOut'));
 }
 
 /**
@@ -1224,6 +1394,21 @@ document.addEventListener('keydown', (event) => {
       event.preventDefault();
       toggleNotesMode();
       break;
+    case 'a':
+    case 'A':
+      event.preventDefault();
+      fillAllNotes();
+      break;
+    case 's':
+    case 'S':
+      event.preventDefault();
+      fillAllSingles();
+      break;
+    case 'x':
+    case 'X':
+      event.preventDefault();
+      trimCrowdedNotes();
+      break;
     case 'h':
     case 'H':
       event.preventDefault();
@@ -1253,7 +1438,75 @@ document.addEventListener('keydown', (event) => {
 function toggleNotesMode() {
   state.notesMode = !state.notesMode;
   render();
-  announce(state.notesMode ? 'Pencil marks on' : 'Pencil marks off');
+  announce(state.notesMode ? t('announce.notesOn') : t('announce.notesOff'));
+}
+
+/** One-touch pencil marks: rewrite every empty cell's candidates at once. */
+function fillAllNotes() {
+  const game = state.game;
+  if (!game || state.solved || isVeiled()) return;
+  state.interacted = true;
+  const move = fillNotes(game);
+  if (!move) {
+    // Every cell already held exactly these marks; the button saying so beats
+    // looking like it did nothing.
+    toast(t('toast.notesCurrent'));
+    return;
+  }
+  state.hint = null;
+  announce(t('announce.notesFilled', { count: move.before.length }));
+  afterMove();
+}
+
+/**
+ * Fill in every empty cell whose pencil marks hold exactly one digit.
+ *
+ * The digits go down as the marks say them, without consulting the board or
+ * the solution: a lone mark can be wrong, and a wrong one is then accounted
+ * exactly like a typed wrong digit — counted, announced and drawn in red only
+ * when "check as I go" is on.
+ */
+function fillAllSingles() {
+  const game = state.game;
+  if (!game || state.solved || isVeiled()) return;
+  state.interacted = true;
+  const move = fillSingles(game, { autoClearNotes: state.settings.autoClearNotes });
+  if (!move) {
+    toast(t('toast.noSingles'));
+    return;
+  }
+  state.hint = null;
+  const filled = move.after.filter((c) => game.values[c.i] !== 0);
+  let wrong = 0;
+  if (state.settings.checkAsYouGo) {
+    for (const c of filled) {
+      if (!isCorrect(game, c.i)) {
+        recordMistake(game);
+        wrong++;
+      }
+    }
+  }
+  announce(
+    wrong
+      ? t('announce.singlesFilledWrong', { count: filled.length, wrong })
+      : t('announce.singlesFilled', { count: filled.length }),
+  );
+  afterMove();
+}
+
+/** Rub out the marks of every cell holding more than two candidates. */
+function trimCrowdedNotes() {
+  const game = state.game;
+  if (!game || state.solved || isVeiled()) return;
+  state.interacted = true;
+  const move = trimNotes(game);
+  if (!move) {
+    toast(t('toast.noCrowdedNotes'));
+    return;
+  }
+  state.hint = null;
+  announce(t('announce.notesTrimmed', { count: move.before.length }));
+  afterMove();
 }
 
 /* ------------------------------------------------------------------ */
@@ -1265,6 +1518,9 @@ function wire() {
   el.redoBtn.addEventListener('click', () => stepHistory('redo'));
   el.eraseBtn.addEventListener('click', eraseSelected);
   el.notesBtn.addEventListener('click', toggleNotesMode);
+  el.autoNotesBtn.addEventListener('click', fillAllNotes);
+  el.fillSinglesBtn.addEventListener('click', fillAllSingles);
+  el.trimNotesBtn.addEventListener('click', trimCrowdedNotes);
   el.hintBtn.addEventListener('click', showHint);
   el.hintApply.addEventListener('click', applyHint);
   el.hintClose.addEventListener('click', dismissHint);
@@ -1273,13 +1529,14 @@ function wire() {
   el.newGameBtn.addEventListener('click', () =>
     confirmNewPuzzle(() => startPuzzle({ difficulty: state.nextDifficulty })),
   );
+  el.restartBtn.addEventListener('click', restartPuzzle);
   el.dailyBtn.addEventListener('click', () => {
     const today = localDateKey();
     // The daily is the same board every time it is built, by design. Rebuilding
     // the one already in play would discard the player's progress on it and hand
     // back the identical grid, so the button says so instead.
     if (state.game?.daily === today && !state.solved) {
-      toast('You are already on today’s daily puzzle.');
+      toast(t('toast.alreadyDaily'));
       return;
     }
     confirmNewPuzzle(() => startPuzzle({ difficulty: 'medium', daily: today }));
@@ -1298,15 +1555,15 @@ function wire() {
     // One modal at a time, so the records go away while the question is asked.
     el.statsDialog.close();
     const ok = await confirmAction({
-      title: 'Reset your records?',
-      body: 'Times, counts and your daily streak will be cleared. This cannot be undone.',
-      confirmLabel: 'Reset',
+      title: t('confirm.resetTitle'),
+      body: t('confirm.resetBody'),
+      confirmLabel: t('confirm.resetYes'),
     });
     if (ok) {
       state.stats = emptyStats();
       saveStats(state.stats);
       if (state.signedIn) await pushStats(state.stats);
-      announce('Records reset.');
+      announce(t('announce.recordsReset'));
     }
     // Either way, back to the records: cancelling should not cost the player the
     // dialog they were reading, and after a reset the emptied table is the
@@ -1327,6 +1584,9 @@ function wire() {
 }
 
 function buildDifficultySelect() {
+  // Rebuilt on a language change too, so the options are re-read rather than
+  // appended a second time.
+  el.difficultySelect.innerHTML = '';
   for (const id of DIFFICULTY_IDS) {
     const option = document.createElement('option');
     option.value = id;
@@ -1344,6 +1604,13 @@ function buildDifficultySelect() {
 async function main() {
   mountIcons();
   applyTheme();
+  // Words before the first board: static markup, title and the difficulty
+  // select all read in the resolved language from the first paint.
+  setLocale(resolveLocale(state.settings.language));
+  document.documentElement.lang = getLocale();
+  document.title = t('app.title');
+  document.querySelector('meta[name="description"]')?.setAttribute('content', t('app.description'));
+  applyStaticI18n();
 
   boardView = createBoardView(el.board, { onSelect: select });
   keypad = createKeypad(el.keypad, { onDigit: (digit) => enterDigit(digit) });
@@ -1360,7 +1627,7 @@ async function main() {
     el.controlsHint.textContent = DIFFICULTIES[state.nextDifficulty].blurb;
     saved.givens = countGivens(saved);
     adoptGame(saved);
-    toast('Picked up where you left off.');
+    toast(t('toast.restored'));
   } else {
     await startPuzzle({ difficulty: state.nextDifficulty });
   }
@@ -1376,7 +1643,7 @@ async function main() {
   // never blocks it.
   await refreshAccount();
   if (await syncEverything({ adoptCloudGame: !state.interacted })) {
-    toast('Picked up the puzzle you left on another device.');
+    toast(t('toast.cloudRestored'));
   }
   render();
 }

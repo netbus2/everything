@@ -13,7 +13,7 @@
  * hint engine) reads one array.
  */
 
-import { CELLS, PEERS, findConflicts, isComplete, maskOf } from '../engine/grid.js';
+import { ALL_DIGITS, CELLS, PEERS, countBits, digitOf, findConflicts, isComplete, maskOf } from '../engine/grid.js';
 
 export const MAX_HISTORY = 500;
 
@@ -77,6 +77,25 @@ export function mistakes(game) {
     if (game.values[i] && game.values[i] !== game.solution[i]) bad.add(i);
   }
   return bad;
+}
+
+/** Whether the digit standing in `i` is the one the solution wants. */
+export const isCorrect = (game, i) => game.values[i] !== 0 && game.values[i] === game.solution[i];
+
+/**
+ * The cells whose digit the player has already got right, clues aside.
+ *
+ * This is the second reader of the solution, and it is behind a setting of its
+ * own ("lock correct digits") for the same reason the mistake check is: being
+ * told which cells cannot be edited any more is being told which ones are
+ * right. What it is for is protection rather than information, so that one
+ * careless tap cannot wipe out work that is already done. Undo still reaches
+ * these cells, since going back through the history is not a careless tap.
+ */
+export function correct(game) {
+  const settled = new Set();
+  for (let i = 0; i < CELLS; i++) if (!isGiven(game, i) && isCorrect(game, i)) settled.add(i);
+  return settled;
 }
 
 /** How many of `digit` are still unplaced, 0 when all nine are down. */
@@ -155,6 +174,102 @@ export function clearCell(game, i) {
     game.values[i] = 0;
     game.notes[i] = 0;
   });
+}
+
+/**
+ * One-touch pencil marks: rewrite every empty cell's notes with its basic
+ * candidates, the digits no row, column or box peer already holds, minus what
+ * hints have ruled out. The result replaces whatever was pencilled there, so
+ * pressing it again after a placement is how a player keeps the marks current
+ * instead of rubbing them out one by one. One commit covers the whole sweep:
+ * a single undo takes all of it back.
+ * @returns {object|null} The move, or null when every cell already said this.
+ */
+export function fillNotes(game) {
+  const targets = [];
+  for (let i = 0; i < CELLS; i++) if (!game.values[i] && !isGiven(game, i)) targets.push(i);
+  return commit(game, 'note', targets, () => {
+    for (const i of targets) {
+      let mask = ALL_DIGITS;
+      for (const p of PEERS[i]) if (game.values[p]) mask &= ~maskOf(game.values[p]);
+      game.notes[i] = mask & ~game.eliminated[i];
+    }
+  });
+}
+
+/**
+ * Fill every empty cell whose pencil marks hold exactly one digit.
+ *
+ * The marks are the player's own — brushed in by hand, or put there by
+ * `fillNotes` — and the board is not consulted: a cell with no marks or with
+ * several stays empty even where the board itself would force a single, and a
+ * lone mark can be the wrong digit. The UI treats a wrong fill exactly as it
+ * treats one the player typed. One commit covers the whole sweep, and
+ * `autoClearNotes` rubs the placed digits out of the peers' marks the same way
+ * a typed entry does. A sweep can leave another cell with a single mark;
+ * pressing again picks that one up.
+ * @param {object} game
+ * @param {{autoClearNotes?: boolean}} [options]
+ * @returns {object|null} The move, or null when no cell had a single mark.
+ */
+export function fillSingles(game, { autoClearNotes = true } = {}) {
+  const cells = [];
+  const digits = new Uint8Array(CELLS);
+  for (let i = 0; i < CELLS; i++) {
+    if (game.values[i] || isGiven(game, i)) continue;
+    if (countBits(game.notes[i]) !== 1) continue;
+    cells.push(i);
+    digits[i] = digitOf(game.notes[i]);
+  }
+  const touched = new Set(cells);
+  if (autoClearNotes) for (const i of cells) for (const p of PEERS[i]) touched.add(p);
+  return commit(game, 'value', [...touched], () => {
+    for (const i of cells) game.values[i] = digits[i];
+    if (autoClearNotes) {
+      for (const i of cells) for (const p of PEERS[i]) game.notes[p] &= ~maskOf(digits[i]);
+    }
+    for (const i of cells) game.notes[i] = 0;
+  });
+}
+
+/**
+ * Rub out the pencil marks of every cell holding more than two candidates.
+ *
+ * What is left is the narrow end of the board — the cells worth looking at
+ * first, where a digit is one or two deductions away. Only marks go; the
+ * sweep never touches a digit. One commit covers the whole sweep.
+ * @param {object} game
+ * @returns {object|null} The move, or null when no cell is crowded.
+ */
+export function trimNotes(game) {
+  const targets = [];
+  for (let i = 0; i < CELLS; i++) {
+    if (game.values[i] || isGiven(game, i)) continue;
+    if (countBits(game.notes[i]) > 2) targets.push(i);
+  }
+  return commit(game, 'note', targets, () => {
+    for (const i of targets) game.notes[i] = 0;
+  });
+}
+
+/**
+ * Put the puzzle back to its clues.
+ *
+ * Only the player's own work is undone: the digits, the pencil marks, the
+ * history. What a hint ruled out (`eliminated`) and what a hint cost
+ * (`hintsUsed`, `mistakesMade`) survive, because starting the same board over
+ * is a second attempt at it rather than a claim they never needed help — a
+ * player who restarts after three hints still knows those three deductions.
+ * The clock is the caller's, since it lives outside the game object.
+ */
+export function restart(game) {
+  game.values.set(game.puzzle);
+  game.notes.fill(0);
+  game.history.length = 0;
+  game.future.length = 0;
+  game.startedAt = null;
+  game.elapsedMs = 0;
+  game.solvedAt = null;
 }
 
 /**

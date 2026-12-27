@@ -13,6 +13,7 @@ const view = (overrides = {}) => ({
   highlightPeers: true,
   highlightSame: true,
   wrong: new Set(),
+  locked: new Set(),
   conflicts: new Set(),
   hintFocus: new Set(),
   hintTarget: null,
@@ -84,6 +85,18 @@ describe('digits', () => {
     expect(cellAt(cell).classList.contains('given')).toBe(false);
     expect(cellAt(cell).getAttribute('aria-readonly')).toBe('false');
     expect(cellAt(cell).getAttribute('aria-label')).toContain('your entry');
+  });
+
+  it('marks a protected entry read-only, and says so in its name', () => {
+    const cell = firstEmpty();
+    setValue(game, cell, solution[cell]);
+    board.render(game, view({ selected: cell, locked: new Set([cell]) }));
+    expect(cellAt(cell).classList.contains('locked')).toBe(true);
+    expect(cellAt(cell).getAttribute('aria-readonly')).toBe('true');
+    expect(cellAt(cell).getAttribute('aria-label')).toContain('locked');
+    // Read-only, not disabled: selecting it is still how you see where that
+    // digit has to go elsewhere.
+    expect(cellAt(cell).getAttribute('aria-selected')).toBe('true');
   });
 
   it('names an empty cell by its position', () => {

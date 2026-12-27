@@ -37,26 +37,36 @@ import {
   maskOf,
   rowOf,
 } from './grid.js';
+import { listJoin, t } from '../i18n/index.js';
 
 /**
  * Technique catalogue: the ladder order, the tier a puzzle needing it lands
  * in, and a cost used to separate puzzles within a tier.
  *
  * `tier` is what the difficulty label reads off: a puzzle is as hard as the
- * hardest technique it forces you to use.
+ * hardest technique it forces you to use. `label` is a getter so it reads in
+ * the interface language when a hint names it, not at module load.
  */
+const techniqueMeta = (id, tier, cost) => ({
+  tier,
+  cost,
+  get label() {
+    return t(`technique.${id}`);
+  },
+});
+
 export const TECHNIQUES = {
-  fullHouse: { label: 'Last cell', tier: 1, cost: 1 },
-  nakedSingle: { label: 'Naked single', tier: 1, cost: 2 },
-  hiddenSingle: { label: 'Hidden single', tier: 1, cost: 3 },
-  pointing: { label: 'Pointing pair', tier: 2, cost: 5 },
-  claiming: { label: 'Box/line reduction', tier: 2, cost: 5 },
-  nakedPair: { label: 'Naked pair', tier: 2, cost: 6 },
-  hiddenPair: { label: 'Hidden pair', tier: 3, cost: 9 },
-  nakedTriple: { label: 'Naked triple', tier: 3, cost: 10 },
-  hiddenTriple: { label: 'Hidden triple', tier: 3, cost: 13 },
-  xWing: { label: 'X-Wing', tier: 4, cost: 16 },
-  yWing: { label: 'Y-Wing', tier: 4, cost: 18 },
+  fullHouse: techniqueMeta('fullHouse', 1, 1),
+  nakedSingle: techniqueMeta('nakedSingle', 1, 2),
+  hiddenSingle: techniqueMeta('hiddenSingle', 1, 3),
+  pointing: techniqueMeta('pointing', 2, 5),
+  claiming: techniqueMeta('claiming', 2, 5),
+  nakedPair: techniqueMeta('nakedPair', 2, 6),
+  hiddenPair: techniqueMeta('hiddenPair', 3, 9),
+  nakedTriple: techniqueMeta('nakedTriple', 3, 10),
+  hiddenTriple: techniqueMeta('hiddenTriple', 3, 13),
+  xWing: techniqueMeta('xWing', 4, 16),
+  yWing: techniqueMeta('yWing', 4, 18),
 };
 
 /**
@@ -227,15 +237,10 @@ const emptyCells = (board, cells) => cells.filter((i) => !board[i]);
 const placesFor = (analysis, cells, digit) =>
   cells.filter((i) => !analysis.board[i] && analysis.cands[i] & maskOf(digit));
 
-/** Join cell names for prose: "r1c2, r3c4 and r5c6". */
-function listCells(cells) {
-  const names = cells.map(cellName);
-  if (names.length <= 1) return names.join('');
-  return `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
-}
+/** Join cell names for prose, in the interface language. */
+const listCells = (cells) => listJoin(cells.map(cellName));
 
-const listDigits = (digits) =>
-  digits.length <= 1 ? String(digits[0] ?? '') : `${digits.slice(0, -1).join(', ')} and ${digits.at(-1)}`;
+const listDigits = (digits) => listJoin(digits);
 
 /** Every k-sized combination of `items`, as arrays. */
 function combinations(items, k) {
@@ -273,7 +278,7 @@ function fullHouse({ board, cands }) {
       cell,
       digit,
       unit.cells,
-      `${unit.label} has one empty cell left, so ${cellName(cell)} must be ${digit}.`,
+      t('explain.fullHouse', { unit: unit.label, cell: cellName(cell), digit }),
     );
   }
   return null;
@@ -290,7 +295,7 @@ function nakedSingle({ board, cands }) {
       i,
       digit,
       [i, ...PEERS[i].filter((p) => board[p])],
-      `${digit} is the only digit left for ${cellName(i)}: its row, column and box account for the other eight.`,
+      t('explain.nakedSingle', { digit, cell: cellName(i) }),
     );
   }
   return null;
@@ -312,7 +317,7 @@ function hiddenSingle(analysis) {
         places[0],
         d,
         unit.cells,
-        `In ${unit.label}, ${cellName(places[0])} is the only cell that can still take ${d}.`,
+        t('explain.hiddenSingle', { unit: unit.label, cell: cellName(places[0]), digit: d }),
       );
     }
   }
@@ -349,8 +354,12 @@ function nakedSubset(analysis, k, technique) {
         technique,
         eliminations,
         group,
-        `${listCells(group)} in ${unit.label} hold only ${listDigits(digits)} between them, ` +
-          `so those ${k} digits fill those ${k} cells and can be removed from the rest of ${unit.label}.`,
+        t('explain.nakedSubset', {
+          cells: listCells(group),
+          unit: unit.label,
+          digits: listDigits(digits),
+          k,
+        }),
       );
     }
   }
@@ -399,8 +408,12 @@ function hiddenSubset(analysis, k, technique) {
         technique,
         eliminations,
         [...cellSet],
-        `In ${unit.label}, ${listDigits(digits)} can only go in ${listCells([...cellSet].sort((x, y) => x - y))}. ` +
-          `Those ${k} cells are taken by those ${k} digits, so nothing else fits in them.`,
+        t('explain.hiddenSubset', {
+          unit: unit.label,
+          digits: listDigits(digits),
+          cells: listCells([...cellSet].sort((x, y) => x - y)),
+          k,
+        }),
       );
     }
   }
@@ -442,8 +455,12 @@ function pointing(analysis) {
           'pointing',
           eliminations,
           places,
-          `In box ${b + 1}, ${d} can only go in ${listCells(places)}, all in ${name} ${line + 1}. ` +
-            `So ${d} is somewhere in that box, and can be removed from the rest of ${name} ${line + 1}.`,
+          t('explain.pointing', {
+            box: b + 1,
+            digit: d,
+            cells: listCells(places),
+            line: t(`unit.${name}`, { n: line + 1 }),
+          }),
           d,
         );
       }
@@ -478,8 +495,13 @@ function claiming(analysis) {
           'claiming',
           eliminations,
           places,
-          `In ${name} ${l + 1}, ${d} can only go in ${listCells(places)}, all inside box ${box + 1}. ` +
-            `So that box's ${d} lies on this ${name}, and can be removed from the box's other cells.`,
+          t('explain.claiming', {
+            line: t(`unit.${name}`, { n: l + 1 }),
+            digit: d,
+            cells: listCells(places),
+            box: box + 1,
+            kind: t(`kind.${name}`),
+          }),
           d,
         );
       }
@@ -499,9 +521,9 @@ function claiming(analysis) {
  * with rows and columns swapped.
  */
 function xWing(analysis) {
-  for (const [lines, cross, crossOf, lineName, crossName] of [
-    [ROW_UNITS, COL_UNITS, colOf, 'rows', 'column'],
-    [COL_UNITS, ROW_UNITS, rowOf, 'columns', 'row'],
+  for (const [lines, cross, crossOf, lineKey, crossKey] of [
+    [ROW_UNITS, COL_UNITS, colOf, 'row', 'column'],
+    [COL_UNITS, ROW_UNITS, rowOf, 'column', 'row'],
   ]) {
     for (let d = 1; d <= 9; d++) {
       const pairs = [];
@@ -530,9 +552,14 @@ function xWing(analysis) {
           'xWing',
           eliminations,
           corners,
-          `${d} has just two homes in each of ${lineName} ${a.line + 1} and ${b.line + 1}, ` +
-            `and they share ${crossName}s ${ca[0] + 1} and ${ca[1] + 1}. ` +
-            `Whichever way round it goes, both ${crossName}s are used, so ${d} goes nowhere else in them.`,
+          t('explain.xWing', {
+            digit: d,
+            lineA: t(`unit.${lineKey}`, { n: a.line + 1 }),
+            lineB: t(`unit.${lineKey}`, { n: b.line + 1 }),
+            crossA: t(`unit.${crossKey}`, { n: ca[0] + 1 }),
+            crossB: t(`unit.${crossKey}`, { n: ca[1] + 1 }),
+            crossKind: t(`kind.${crossKey}Plural`),
+          }),
           d,
         );
       }
@@ -580,8 +607,14 @@ function yWing(analysis) {
           'yWing',
           eliminations,
           [pivot, w1, w2],
-          `${cellName(pivot)} is ${a} or ${b}. Either way it forces ${c1} into ${cellName(w1)} or ` +
-            `${cellName(w2)}, so ${c1} can be removed from every cell both of those see.`,
+          t('explain.yWing', {
+            pivot: cellName(pivot),
+            a,
+            b,
+            c: c1,
+            w1: cellName(w1),
+            w2: cellName(w2),
+          }),
           c1,
         );
       }

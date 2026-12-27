@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { CELLS, maskOf } from '../src/engine/grid.js';
+import { CELLS, PEERS, maskOf } from '../src/engine/grid.js';
 import { generate } from '../src/engine/generator.js';
 import {
   MAX_HISTORY,
@@ -8,7 +8,11 @@ import {
   canUndo,
   clearCell,
   conflicts,
+  correct,
   createGame,
+  fillNotes,
+  fillSingles,
+  isCorrect,
   isFlawless,
   isGiven,
   isSolved,
@@ -16,8 +20,10 @@ import {
   recordMistake,
   redo,
   remaining,
+  restart,
   setValue,
   toggleNote,
+  trimNotes,
   undo,
 } from '../src/game/state.js';
 
@@ -175,6 +181,283 @@ describe('clearCell', () => {
   });
 });
 
+describe('fillNotes', () => {
+  /** The candidates `i` should hold: every digit none of its peers uses. */
+  const expected = (game, i) => {
+    let mask = 0;
+    for (let d = 1; d <= 9; d++) {
+      if (!PEERS[i].some((p) => game.values[p] === d)) mask |= maskOf(d);
+    }
+    return mask;
+  };
+
+  const empties = (game) => [...Array(CELLS).keys()].filter((i) => !game.values[i]);
+
+  it('writes the basic candidates into every empty cell', () => {
+    const game = newGame();
+    expect(fillNotes(game)).not.toBeNull();
+    for (const i of empties(game)) {
+      expect(game.notes[i]).toBe(expected(game, i) & ~game.eliminated[i]);
+    }
+  });
+
+  it('drops a digit from a cell as soon as a peer holds it', () => {
+    const game = newGame();
+    const cell = firstEmpty(game);
+    const peer = PEERS[cell].find((i) => !game.values[i]);
+    setValue(game, peer, solution[peer]);
+    fillNotes(game);
+    expect(game.notes[cell] & maskOf(solution[peer])).toBe(0);
+  });
+
+  it('replaces marks the player made by hand, stale ones included', () => {
+    const game = newGame();
+    const cell = firstEmpty(game);
+    const stale = findPeerDigit(game, cell);
+    toggleNote(game, cell, stale);
+    toggleNote(game, cell, solution[cell]);
+    fillNotes(game);
+    expect(game.notes[cell] & maskOf(stale)).toBe(0);
+    expect(game.notes[cell]).toBe(expected(game, cell));
+  });
+
+  it('never restores a candidate a hint ruled out', () => {
+    const game = newGame();
+    const cell = firstEmpty(game);
+    applyEliminations(game, [{ cell, digit: solution[cell] }]);
+    fillNotes(game);
+    expect(game.notes[cell]).toBe(expected(game, cell) & ~maskOf(solution[cell]));
+  });
+
+  it('leaves the clues empty of pencil marks', () => {
+    const game = newGame();
+    fillNotes(game);
+    for (let i = 0; i < CELLS; i++) if (game.puzzle[i]) expect(game.notes[i]).toBe(0);
+  });
+
+  it('reports nothing to do once every cell is full', () => {
+    const game = newGame();
+    for (let i = 0; i < CELLS; i++) if (!game.puzzle[i]) setValue(game, i, solution[i]);
+    expect(fillNotes(game)).toBeNull();
+  });
+
+  it('reports nothing to do when the marks are already current', () => {
+    const game = newGame();
+    fillNotes(game);
+    expect(fillNotes(game)).toBeNull();
+  });
+
+  it('undoes and redoes the whole batch as a single move', () => {
+    const game = newGame();
+    const cell = firstEmpty(game);
+    fillNotes(game);
+    const filled = game.notes[cell];
+    expect(filled).not.toBe(0);
+    undo(game);
+    for (const i of empties(game)) expect(game.notes[i]).toBe(0);
+    redo(game);
+    expect(game.notes[cell]).toBe(filled);
+  });
+});
+
+describe('fillSingles', () => {
+  /** Cells that held a digit when the sweep finished with them. */
+  const filledIn = (game, move) => move.after.filter((c) => game.values[c.i] !== 0);
+
+  /** How many digits a mark mask holds. */
+  const marksOf = (mask) => [...Array(9).keys()].filter((k) => mask & maskOf(k + 1)).length;
+
+  const empties = (game) => [...Array(CELLS).keys()].filter((i) => !game.values[i]);
+
+  it('fills a cell whose marks hold exactly one digit', () => {
+    const game = newGame();
+    const cell = firstEmpty(game);
+    toggleNote(game, cell, 7);
+    fillSingles(game);
+    expect(game.values[cell]).toBe(7);
+    expect(game.notes[cell]).toBe(0);
+  });
+
+  it('leaves cells with no marks or with several marks empty', () => {
+    const game = newGame();
+    const [bare, pair] = empties(game);
+    toggleNote(game, pair, 4);
+    toggleNote(game, pair, 6);
+    expect(fillSingles(game)).toBeNull();
+    expect(game.values[bare]).toBe(0);
+    expect(game.values[pair]).toBe(0);
+    expect(game.notes[pair] & (maskOf(4) | maskOf(6))).not.toBe(0);
+  });
+
+  it('does not fill a board-forced single that carries no marks', () => {
+    const board = Uint8Array.from(solution);
+    board[40] = 0;
+    const game = createGame({ puzzle: board, solution, difficulty: 'medium', seed: 'state-tests' });
+    expect(fillSingles(game)).toBeNull();
+    expect(game.values[40]).toBe(0);
+  });
+
+  it('fills a cell whose marks a hint narrowed to one digit', () => {
+    const game = newGame();
+    const cell = firstEmpty(game);
+    toggleNote(game, cell, 3);
+    toggleNote(game, cell, 5);
+    applyEliminations(game, [{ cell, digit: 3 }]);
+    fillSingles(game);
+    expect(game.values[cell]).toBe(5);
+  });
+
+  it('writes the marked digit without consulting the solution', () => {
+    const game = newGame();
+    const cell = firstEmpty(game);
+    game.solution.fill(0);
+    toggleNote(game, cell, 5);
+    fillSingles(game);
+    expect(game.values[cell]).toBe(5);
+  });
+
+  it('takes the whole sweep back with one undo', () => {
+    const game = newGame();
+    fillNotes(game);
+    const notesBefore = Uint16Array.from(game.notes);
+    const move = fillSingles(game);
+    const filled = filledIn(game, move);
+    expect(filled.length).toBeGreaterThan(1);
+    for (const c of filled) expect(marksOf(notesBefore[c.i])).toBe(1);
+    undo(game);
+    expect([...game.values]).toEqual([...game.puzzle]);
+    expect([...game.notes]).toEqual([...notesBefore]);
+  });
+
+  it('rubs the filled digits out of the peers\' marks', () => {
+    const game = newGame();
+    fillNotes(game);
+    const before = Uint16Array.from(game.notes);
+    const move = fillSingles(game);
+    const filled = filledIn(game, move);
+    expect(filled.length).toBeGreaterThan(0);
+    let wiped = 0;
+    for (const c of filled) {
+      const digit = game.values[c.i];
+      for (const p of PEERS[c.i]) {
+        if (game.values[p]) continue;
+        expect(game.notes[p] & maskOf(digit)).toBe(0);
+        if (before[p] & maskOf(digit)) wiped++;
+      }
+    }
+    expect(wiped).toBeGreaterThan(0);
+  });
+
+  it('keeps the peers\' marks when asked to', () => {
+    const game = newGame();
+    fillNotes(game);
+    const move = fillSingles(game, { autoClearNotes: false });
+    const filled = filledIn(game, move);
+    expect(filled.length).toBeGreaterThan(0);
+    let kept = 0;
+    for (const c of filled) {
+      const digit = game.values[c.i];
+      for (const p of PEERS[c.i]) if (!game.values[p] && game.notes[p] & maskOf(digit)) kept++;
+    }
+    expect(kept).toBeGreaterThan(0);
+  });
+
+  it('picks up what the sweep itself uncovered on the next press', () => {
+    const game = newGame();
+    fillNotes(game);
+    fillSingles(game);
+    const again = fillSingles(game);
+    expect(filledIn(game, again).length).toBeGreaterThan(0);
+  });
+
+  it('reports nothing to do once every cell is full', () => {
+    const game = newGame();
+    for (let i = 0; i < CELLS; i++) if (!game.puzzle[i]) setValue(game, i, solution[i]);
+    expect(fillSingles(game)).toBeNull();
+  });
+});
+
+describe('trimNotes', () => {
+  const empties = (game) => [...Array(CELLS).keys()].filter((i) => !game.values[i]);
+
+  it('erases the marks of cells holding more than two candidates', () => {
+    const game = newGame();
+    const [wide, pair, lone] = empties(game);
+    for (const d of [1, 2, 3]) toggleNote(game, wide, d);
+    for (const d of [4, 5]) toggleNote(game, pair, d);
+    toggleNote(game, lone, 6);
+    const pairMarks = game.notes[pair];
+    const loneMarks = game.notes[lone];
+
+    const move = trimNotes(game);
+
+    expect(move).not.toBeNull();
+    expect(game.notes[wide]).toBe(0);
+    expect(game.notes[pair]).toBe(pairMarks);
+    expect(game.notes[lone]).toBe(loneMarks);
+  });
+
+  it('never touches a digit', () => {
+    const game = newGame();
+    const [cell] = empties(game);
+    for (const d of [1, 2, 3]) toggleNote(game, cell, d);
+    trimNotes(game);
+    expect([...game.values]).toEqual([...game.puzzle]);
+  });
+
+  it('undoes the whole sweep in one step', () => {
+    const game = newGame();
+    const marked = empties(game).slice(0, 3);
+    for (const i of marked) for (const d of [1, 2, 3]) toggleNote(game, i, d);
+    const before = marked.map((i) => game.notes[i]);
+
+    trimNotes(game);
+    for (const i of marked) expect(game.notes[i]).toBe(0);
+    undo(game);
+    marked.forEach((i, n) => expect(game.notes[i]).toBe(before[n]));
+  });
+
+  it('reports nothing when no cell is crowded', () => {
+    const game = newGame();
+    expect(trimNotes(game)).toBeNull();
+  });
+});
+
+describe('restart', () => {
+  it('keeps the clues and drops everything the player added', () => {
+    const game = newGame();
+    setValue(game, firstEmpty(game), solution[firstEmpty(game)]);
+    toggleNote(game, firstEmpty(game), 3);
+    restart(game);
+    expect([...game.values]).toEqual([...game.puzzle]);
+    expect([...game.notes].every((n) => n === 0)).toBe(true);
+    expect(game.elapsedMs).toBe(0);
+    expect(canUndo(game)).toBe(false);
+    expect(canRedo(game)).toBe(false);
+  });
+
+  it('keeps what the hints taught and what they cost', () => {
+    const game = newGame();
+    const cell = firstEmpty(game);
+    applyEliminations(game, [{ cell, digit: solution[cell] }]);
+    game.hintsUsed = 3;
+    recordMistake(game);
+    restart(game);
+    expect(game.eliminated[cell] & maskOf(solution[cell])).not.toBe(0);
+    expect(game.hintsUsed).toBe(3);
+    expect(isFlawless(game)).toBe(false);
+  });
+
+  it('takes a finished board back to the clues', () => {
+    const game = newGame();
+    for (let i = 0; i < CELLS; i++) if (!game.puzzle[i]) setValue(game, i, solution[i]);
+    expect(isSolved(game)).toBe(true);
+    restart(game);
+    expect(isSolved(game)).toBe(false);
+    expect(firstEmpty(game)).not.toBe(-1);
+  });
+});
+
 describe('undo and redo', () => {
   let game;
   let cell;
@@ -269,6 +552,26 @@ describe('reading the board', () => {
     setValue(game, cell, wrong);
     expect(conflicts(game).has(cell)).toBe(false);
     expect(mistakes(game).has(cell)).toBe(true);
+  });
+
+  it('tells which of the player’s own entries are already right', () => {
+    const game = newGame();
+    const cell = firstEmpty(game);
+    // An empty cell is not correct for being harmless, and a clue is the
+    // puzzle's, not something the player earned a lock over.
+    expect(isCorrect(game, cell)).toBe(false);
+    setValue(game, cell, solution[cell]);
+    expect(correct(game)).toEqual(new Set([cell]));
+    expect(correct(newGame()).size).toBe(0);
+  });
+
+  it('leaves a wrong entry out of the correct ones', () => {
+    const game = newGame();
+    const cell = firstEmpty(game);
+    const wrongDigit = [1, 2, 3, 4, 5, 6, 7, 8, 9].find((d) => d !== solution[cell]);
+    setValue(game, cell, wrongDigit);
+    expect(isCorrect(game, cell)).toBe(false);
+    expect(correct(game).has(cell)).toBe(false);
   });
 
   it('calls a fully and correctly filled board solved', () => {

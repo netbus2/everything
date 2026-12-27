@@ -15,8 +15,7 @@
  */
 
 import { PEERS, SIZE, colOf, digitsOf, rowOf } from '../engine/grid.js';
-
-const DIGIT_LABEL = ['empty', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
+import { t } from '../i18n/index.js';
 
 export function createBoardView(root, { onSelect }) {
   const cells = [];
@@ -74,6 +73,7 @@ export function createBoardView(root, { onSelect }) {
    * @param {boolean} view.highlightSame Pick out every copy of the selected digit.
    * @param {Set<number>} view.wrong Cells whose digit contradicts the solution.
    * @param {Set<number>} view.conflicts Cells whose digit repeats a peer's.
+   * @param {Set<number>} view.locked Cells whose correct digit is protected.
    * @param {Set<number>} view.hintFocus Cells the current hint is reading.
    * @param {number|null} view.hintTarget The cell the current hint concludes about.
    */
@@ -99,6 +99,7 @@ export function createBoardView(root, { onSelect }) {
       if (view.hintFocus.has(i)) className += ' hint';
       if (view.conflicts.has(i)) className += ' conflict';
       if (view.wrong.has(i)) className += ' wrong';
+      if (view.locked.has(i)) className += ' locked';
       if (i === selected) className += ' selected';
       if (i === view.hintTarget) className += ' hint-target';
       if (cell.el.className !== className) cell.el.className = className;
@@ -123,25 +124,33 @@ export function createBoardView(root, { onSelect }) {
       cell.el.tabIndex = tabbable ? 0 : -1;
       cell.el.setAttribute('aria-selected', i === selected ? 'true' : 'false');
       cell.el.setAttribute('aria-label', labelFor(i, digit, given, noteMask, view));
-      // Clues are not editable, and saying so is more use than a disabled
-      // button that cannot be selected to highlight its digit.
-      cell.el.setAttribute('aria-readonly', given ? 'true' : 'false');
+      // Clues and protected entries are not editable. Read-only rather than
+      // disabled: a disabled cell cannot be selected, and selecting it is how
+      // you see where that digit still has to go.
+      cell.el.setAttribute('aria-readonly', given || view.locked.has(i) ? 'true' : 'false');
     }
   }
 
+  /** What an entry of the player's own is worth saying in its label. */
+  function digitKind(i, view) {
+    if (view.wrong.has(i)) return t('cell.wrong');
+    if (view.locked.has(i)) return t('cell.locked');
+    return t('cell.entry');
+  }
+
   function labelFor(i, digit, given, noteMask, view) {
-    const where = `row ${rowOf(i) + 1}, column ${colOf(i) + 1}`;
+    const where = t('cell.where', { row: rowOf(i) + 1, col: colOf(i) + 1 });
     if (digit) {
-      const kind = given ? 'clue' : view.wrong.has(i) ? 'wrong' : 'your entry';
+      const kind = given ? t('cell.clue') : digitKind(i, view);
       // A duplicate is drawn as a red wash and nothing else, so leaving it out
       // of the name would be the one thing on this board said in colour alone.
       // It is reported on both cells involved, the clue among them, which is
       // what tells a player which digit theirs is clashing with.
-      const clash = view.conflicts.has(i) ? ', duplicate' : '';
-      return `${where}, ${digit}, ${kind}${clash}`;
+      const clash = view.conflicts.has(i) ? t('cell.duplicate') : '';
+      return t('cell.filled', { where, digit, kind, clash });
     }
-    if (noteMask) return `${where}, pencil marks ${digitsOf(noteMask).join(', ')}`;
-    return `${where}, ${DIGIT_LABEL[0]}`;
+    if (noteMask) return t('cell.notes', { where, marks: digitsOf(noteMask).join(', ') });
+    return `${where}, ${t('cell.empty')}`;
   }
 
   /** Move focus to the cell the roving tabindex is on. */

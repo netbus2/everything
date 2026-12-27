@@ -16,6 +16,7 @@
 import { CELLS, cellName } from '../engine/grid.js';
 import { createAnalysis, nextStep } from '../engine/techniques.js';
 import { mistakes } from './state.js';
+import { t } from '../i18n/index.js';
 
 /**
  * The position as the hint engine sees it: the candidates the board implies,
@@ -49,8 +50,8 @@ export function nextHint(game) {
       focus: cells,
       message:
         cells.length === 1
-          ? `${cellName(cells[0])} cannot be ${game.values[cells[0]]}. Clear it and the logic opens up again.`
-          : `${cells.length} cells hold a digit that cannot be right. Clear them to carry on.`,
+          ? t('hint.mistakeOne', { cell: cellName(cells[0]), digit: game.values[cells[0]] })
+          : t('hint.mistakeMany', { count: cells.length }),
     };
   }
 
@@ -59,10 +60,10 @@ export function nextHint(game) {
   if (!step) {
     const empty = countEmpty(game);
     return empty === 0
-      ? { kind: 'solved', message: 'The grid is complete.' }
+      ? { kind: 'solved', message: t('hint.solved') }
       : {
           kind: 'stuck',
-          message: 'No single step stands out from here. Try filling in pencil marks to see further.',
+          message: t('hint.stuckMessage'),
         };
   }
 

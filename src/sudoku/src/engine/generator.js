@@ -32,6 +32,7 @@ import { CELLS, cloneBoard } from './grid.js';
 import { hasUniqueSolution, solve } from './solver.js';
 import { createRng, shuffled } from './random.js';
 import { gradePuzzle } from './techniques.js';
+import { t } from '../i18n/index.js';
 
 /**
  * The four difficulties.
@@ -44,44 +45,29 @@ import { gradePuzzle } from './techniques.js';
  * demands. `sample` is how many candidate removals the dig weighs at each
  * step, worth paying for when hunting the rarer hard positions and wasted on
  * the two levels that hit their target every time.
+ *
+ * `label` and `blurb` are getters so they read in the interface language at
+ * display time; the worker that generates puzzles never shows them.
  */
+const difficultySpec = (id, cap, requires, minGivens, sample) => ({
+  id,
+  cap,
+  requires,
+  minGivens,
+  sample,
+  get label() {
+    return t(`difficulty.${id}.label`);
+  },
+  get blurb() {
+    return t(`difficulty.${id}.blurb`);
+  },
+});
+
 export const DIFFICULTIES = {
-  easy: {
-    id: 'easy',
-    label: 'Easy',
-    cap: 1,
-    requires: 1,
-    minGivens: 38,
-    sample: 1,
-    blurb: 'Singles only, with plenty of clues to start from.',
-  },
-  medium: {
-    id: 'medium',
-    label: 'Medium',
-    cap: 1,
-    requires: 1,
-    minGivens: 30,
-    sample: 1,
-    blurb: 'Still singles, but far fewer clues. Expect to scan.',
-  },
-  hard: {
-    id: 'hard',
-    label: 'Hard',
-    cap: 2,
-    requires: 2,
-    minGivens: 25,
-    sample: 5,
-    blurb: 'Needs pointing pairs, box/line reductions and naked pairs.',
-  },
-  expert: {
-    id: 'expert',
-    label: 'Expert',
-    cap: 4,
-    requires: 3,
-    minGivens: 22,
-    sample: 6,
-    blurb: 'Needs hidden subsets, X-Wings and Y-Wings.',
-  },
+  easy: difficultySpec('easy', 1, 1, 38, 1),
+  medium: difficultySpec('medium', 1, 1, 30, 1),
+  hard: difficultySpec('hard', 2, 2, 25, 5),
+  expert: difficultySpec('expert', 4, 3, 22, 6),
 };
 
 export const DIFFICULTY_IDS = Object.keys(DIFFICULTIES);

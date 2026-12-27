@@ -9,8 +9,14 @@ export default defineConfig({
   build: {
     target: 'es2022',
   },
+  server: {
+    // Packaged archives in the project root are not sources; watching them
+    // fails outright on Windows while another program holds the file open.
+    watch: { ignored: ['**/*.zip'] },
+  },
   test: {
     environment: 'node',
     include: ['tests/**/*.test.js'],
+    setupFiles: ['tests/setup.js'],
   },
 });

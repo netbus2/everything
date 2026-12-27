@@ -12,6 +12,8 @@
  * grade a puzzle by re-solving it dozens of times.
  */
 
+import { t } from '../i18n/index.js';
+
 export const SIZE = 9;
 export const CELLS = 81;
 /** All nine digits set: 0b111111111. */
@@ -66,12 +68,34 @@ export const BOX_UNITS = Array.from({ length: SIZE }, (_, b) => {
 /**
  * All 27 units, rows then columns then boxes. Each carries its kind and a
  * human label ("row 4", "box 7") so a hint can name where it looked without
- * every technique re-deriving the wording.
+ * every technique re-deriving the wording. The label is a getter so it reads
+ * in the interface language at the moment a hint is written, not at load.
  */
 export const UNITS = [
-  ...ROW_UNITS.map((cells, i) => ({ kind: 'row', index: i, cells, label: `row ${i + 1}` })),
-  ...COL_UNITS.map((cells, i) => ({ kind: 'col', index: i, cells, label: `column ${i + 1}` })),
-  ...BOX_UNITS.map((cells, i) => ({ kind: 'box', index: i, cells, label: `box ${i + 1}` })),
+  ...ROW_UNITS.map((cells, i) => ({
+    kind: 'row',
+    index: i,
+    cells,
+    get label() {
+      return t('unit.row', { n: i + 1 });
+    },
+  })),
+  ...COL_UNITS.map((cells, i) => ({
+    kind: 'col',
+    index: i,
+    cells,
+    get label() {
+      return t('unit.column', { n: i + 1 });
+    },
+  })),
+  ...BOX_UNITS.map((cells, i) => ({
+    kind: 'box',
+    index: i,
+    cells,
+    get label() {
+      return t('unit.box', { n: i + 1 });
+    },
+  })),
 ];
 
 /** The three units (row, column, box) a cell belongs to. */

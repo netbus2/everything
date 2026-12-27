@@ -9,6 +9,7 @@ describe('defaults', () => {
 
   it('starts every solving aid on, so nothing has to be discovered', () => {
     expect(DEFAULT_SETTINGS.checkAsYouGo).toBe(true);
+    expect(DEFAULT_SETTINGS.lockCorrect).toBe(true);
     expect(DEFAULT_SETTINGS.highlightPeers).toBe(true);
     expect(DEFAULT_SETTINGS.highlightSame).toBe(true);
     expect(DEFAULT_SETTINGS.autoClearNotes).toBe(true);
